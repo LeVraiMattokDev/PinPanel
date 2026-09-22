@@ -1,88 +1,255 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Archive, Boxes, ChevronRight, CircleGauge, Clock3, CloudUpload, Code2, Cpu, DatabaseBackup, Download, FileCode2, FileJson, Folder, HardDrive, Import, LayoutDashboard, MemoryStick, MoreHorizontal, Network, PackagePlus, Play, Plus, Power, RefreshCw, RotateCcw, Save, Search, Server, Settings2, ShieldCheck, Square, TerminalSquare, Trash2, Upload, Zap } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Progress } from "@/components/ui/progress";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Textarea } from "@/components/ui/textarea";
-import minecraftTemplate from "@/templates/minecraft.json";
-import nodeTemplate from "@/templates/nodejs.json";
-import pythonTemplate from "@/templates/python.json";
-import genericTemplate from "@/templates/generic.json";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { toast } from "sonner";
+import { AgentBanner, NAV_ITEMS, SecurityHint, Sidebar, Topbar, type View } from "@/components/pinpanel/layout";
+import { Dashboard } from "@/components/pinpanel/dashboard";
+import { CreateServerDialog, SettingsDialog, TemplateEditorDialog } from "@/components/pinpanel/dialogs";
+import { ServerDetail } from "@/components/pinpanel/server-detail";
+import { ActivityView, BackupsView, ServersView, TemplatesView } from "@/components/pinpanel/views";
+import { api, errorMessage, type ServerAction, type TemplateData } from "@/lib/api";
+import { panel, usePanel } from "@/lib/store";
 
-type ServerStatus = "online" | "offline" | "starting";
-type View = "overview" | "servers" | "templates" | "backups" | "activity";
-type Action = "start" | "stop" | "restart" | "kill";
-type ServerData = { id:number; name:string; template:string; runtime:string; status:ServerStatus; cpu:number; ram:number; ramUsed:string; ramTotal:string; disk:string; uptime:string; port:number; version:string; accent:string; icon:string; players?:string };
-type TemplateData = { id:string; name:string; description:string; image:string; version:string; ports:string; icon:string; accent:string };
+export default function Home() {
+  const state = usePanel();
+  const [view, setView] = useState<View>("overview");
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [query, setQuery] = useState("");
+  const [busyId, setBusyId] = useState<number | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [templateOpen, setTemplateOpen] = useState(false);
+  const [templateDraft, setTemplateDraft] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [preselectedTemplate, setPreselectedTemplate] = useState<string | null>(null);
+  const importRef = useRef<HTMLInputElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
 
-const initialServers: ServerData[] = [
-  { id:1,name:"Survie — Saison 4",template:"Minecraft Java",runtime:"eclipse-temurin:21",status:"online",cpu:38,ram:62,ramUsed:"4.9 GB",ramTotal:"8 GB",disk:"18.4 GB",uptime:"14j 06h",port:25565,version:"1.21.4",accent:"#85d56c",icon:"M",players:"12 / 40" },
-  { id:2,name:"API production",template:"Node.js",runtime:"node:22-alpine",status:"online",cpu:12,ram:34,ramUsed:"1.3 GB",ramTotal:"4 GB",disk:"3.2 GB",uptime:"31j 18h",port:3000,version:"22 LTS",accent:"#7fc77b",icon:"N" },
-  { id:3,name:"Worker ML",template:"Python",runtime:"python:3.13-slim",status:"offline",cpu:0,ram:0,ramUsed:"0 MB",ramTotal:"6 GB",disk:"7.8 GB",uptime:"—",port:8000,version:"3.13",accent:"#6a9bd1",icon:"Py" },
-  { id:4,name:"Status page",template:"Générique",runtime:"alpine:3.21",status:"online",cpu:4,ram:11,ramUsed:"224 MB",ramTotal:"2 GB",disk:"896 MB",uptime:"6j 02h",port:8080,version:"3.21",accent:"#b7bdc8",icon:"_" },
-];
-const templates: TemplateData[] = [minecraftTemplate,nodeTemplate,pythonTemplate,genericTemplate];
-const initialLogs = [
-  { time:"10:42:01",type:"info",message:"[Server thread/INFO]: Starting minecraft server version 1.21.4" },
-  { time:"10:42:02",type:"info",message:"[Server thread/INFO]: Loading properties" },
-  { time:"10:42:04",type:"info",message:"[Server thread/INFO]: Preparing level \"world\"" },
-  { time:"10:42:07",type:"success",message:"[Server thread/INFO]: Done (5.241s)! For help, type \"help\"" },
-  { time:"10:44:18",type:"join",message:"[Server thread/INFO]: Noa joined the game" },
-  { time:"10:47:32",type:"info",message:"[Server thread/INFO]: Saving the game (this may take a moment!)" },
-  { time:"10:47:33",type:"success",message:"[Server thread/INFO]: Saved the game" },
-];
-const navItems:{id:View;label:string;icon:typeof LayoutDashboard}[] = [
-  {id:"overview",label:"Vue d’ensemble",icon:LayoutDashboard},{id:"servers",label:"Serveurs",icon:Server},{id:"templates",label:"Templates",icon:Boxes},{id:"backups",label:"Backups",icon:DatabaseBackup},{id:"activity",label:"Activité",icon:Activity},
-];
+  useEffect(() => panel.start(), []);
 
-function StatusBadge({status}:{status:ServerStatus}) { const labels={online:"En ligne",offline:"Arrêté",starting:"Démarrage"}; return <span className={`status-badge ${status}`}><span className="status-dot" />{labels[status]}</span> }
-function BrandMark(){return <div className="brand-mark" aria-hidden="true"><span/><span/><span/></div>}
-function MiniSparkline({values,color="#a6ef67"}:{values:number[];color?:string}){const points=values.map((v,i)=>`${i/(values.length-1)*100},${32-v*.28}`).join(" ");return <svg viewBox="0 0 100 34" preserveAspectRatio="none" className="sparkline" aria-hidden="true"><polyline points={points} fill="none" stroke={color} strokeWidth="2" vectorEffect="non-scaling-stroke"/></svg>}
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        searchRef.current?.focus();
+        searchRef.current?.select();
+      }
+      if (event.key === "Escape" && document.activeElement === searchRef.current) {
+        setQuery("");
+        searchRef.current?.blur();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
-export default function Home(){
-  const [view,setView]=useState<View>("overview"),[servers,setServers]=useState(initialServers),[selectedId,setSelectedId]=useState<number|null>(null),[query,setQuery]=useState(""),[createOpen,setCreateOpen]=useState(false),[templateOpen,setTemplateOpen]=useState(false),[selectedTemplate,setSelectedTemplate]=useState(templates[0].id),[newName,setNewName]=useState(""),[logs,setLogs]=useState(initialLogs),[commandText,setCommandText]=useState(""),[toast,setToast]=useState(""),[fileName,setFileName]=useState("server.properties"),[fileContent,setFileContent]=useState("server-port=25565\nmax-players=40\ndifficulty=hard\nview-distance=12\nonline-mode=true\nmotd=PinPanel • Saison 4"),[templateJson,setTemplateJson]=useState(JSON.stringify({name:"Mon template",image:"ubuntu:24.04",install:["apt-get update"],start:"./start.sh",ports:[8080],resources:{memory:"2G",cpu:1}},null,2));
-  const importRef=useRef<HTMLInputElement>(null);
-  useEffect(()=>{const stored=window.localStorage.getItem("pinpanel-servers");if(stored){try{setServers(JSON.parse(stored))}catch{}}},[]);
-  useEffect(()=>{window.localStorage.setItem("pinpanel-servers",JSON.stringify(servers))},[servers]);
-  useEffect(()=>{if(!toast)return;const timer=window.setTimeout(()=>setToast(""),2600);return()=>window.clearTimeout(timer)},[toast]);
-  const selected=servers.find(s=>s.id===selectedId)??null, filtered=useMemo(()=>servers.filter(s=>`${s.name} ${s.template}`.toLowerCase().includes(query.toLowerCase())),[servers,query]), online=servers.filter(s=>s.status==="online").length;
-  const addLog=(message:string,type="info")=>{const time=new Date().toLocaleTimeString("fr-FR",{hour12:false});setLogs(current=>[...current,{time,type,message}].slice(-50))};
-  const actionServer=(id:number,action:Action)=>{const server=servers.find(item=>item.id===id);if(!server)return;if(action==="restart"){setServers(items=>items.map(item=>item.id===id?{...item,status:"starting",cpu:1,ram:3}:item));addLog(`[PinPanel]: Redémarrage de ${server.name}…`);window.setTimeout(()=>{setServers(items=>items.map(item=>item.id===id?{...item,status:"online",cpu:18,ram:28,uptime:"0m"}:item));addLog(`[PinPanel]: ${server.name} est prêt.`,"success")},1200);return}const next:ServerStatus=action==="start"?"online":"offline";setServers(items=>items.map(item=>item.id===id?{...item,status:next,cpu:next==="online"?9:0,ram:next==="online"?18:0,uptime:next==="online"?"0m":"—"}:item));addLog(`[PinPanel]: ${action==="start"?"Démarrage":action==="kill"?"Arrêt forcé":"Arrêt"} de ${server.name}.`,action==="kill"?"warning":"info");setToast(action==="start"?"Serveur démarré":"Serveur arrêté")};
-  const createServer=()=>{const tpl=templates.find(t=>t.id===selectedTemplate)??templates[0],id=Math.max(...servers.map(s=>s.id),0)+1;setServers(items=>[...items,{id,name:newName.trim()||`Nouveau ${tpl.name}`,template:tpl.name,runtime:tpl.image,status:"offline",cpu:0,ram:0,ramUsed:"0 MB",ramTotal:"4 GB",disk:"128 MB",uptime:"—",port:Number.parseInt(tpl.ports)||8080,version:tpl.version,accent:tpl.accent,icon:tpl.icon}]);setCreateOpen(false);setNewName("");setSelectedId(id);setToast("Serveur créé depuis le template")};
-  const sendCommand=()=>{if(!commandText.trim())return;const cmd=commandText;addLog(`> ${cmd}`,"command");window.setTimeout(()=>addLog(`[Server thread/INFO]: Commande “${cmd}” exécutée.`,"success"),250);setCommandText("")};
-  const exportTemplate=(template:TemplateData)=>{const payload=JSON.stringify({schema:"pinpanel.template/v1",...template,start:"docker-entrypoint.sh",resources:{memory:"4G",cpu:2}},null,2),url=URL.createObjectURL(new Blob([payload],{type:"application/json"})),anchor=document.createElement("a");anchor.href=url;anchor.download=`${template.id}.pinpanel.json`;anchor.click();URL.revokeObjectURL(url);setToast("Template exporté")};
-  const importTemplate=async(file?:File)=>{if(!file)return;try{const content=await file.text();JSON.parse(content);setTemplateJson(content);setTemplateOpen(true);setToast("Template JSON chargé")}catch{setToast("Ce fichier JSON n’est pas valide")}};
-  useEffect(()=>{
-    type WebMcpTool={name:string;description:string;inputSchema:Record<string,unknown>;execute:(input:Record<string,unknown>)=>Promise<{content:{type:string;text:string}[]}>};
-    type WebMcpContext={registerTool:(tool:WebMcpTool)=>void;unregisterTool?:(name:string)=>void};
-    const context=(navigator as Navigator&{modelContext?:WebMcpContext}).modelContext;
-    if(!context)return;
-    const reply=(value:unknown)=>Promise.resolve({content:[{type:"text",text:JSON.stringify(value)}]});
-    context.registerTool({name:"list_servers",description:"Liste les serveurs PinPanel et leur état actuel.",inputSchema:{type:"object",properties:{}},execute:async()=>reply(servers.map(({id,name,template,status,cpu,ram,port})=>({id,name,template,status,cpu,ram,port})))});
-    context.registerTool({name:"set_server_state",description:"Démarre, arrête, redémarre ou force l’arrêt d’un serveur PinPanel.",inputSchema:{type:"object",properties:{id:{type:"number"},action:{type:"string",enum:["start","stop","restart","kill"]}},required:["id","action"]},execute:async input=>{const id=Number(input.id),action=String(input.action) as Action;if(!servers.some(server=>server.id===id))return reply({ok:false,error:"Serveur introuvable"});actionServer(id,action);return reply({ok:true,id,action})}});
-    context.registerTool({name:"open_template_registry",description:"Ouvre la bibliothèque de templates PinPanel.",inputSchema:{type:"object",properties:{}},execute:async()=>{setSelectedId(null);setView("templates");return reply({ok:true,templates:templates.map(({id,name,image})=>({id,name,image}))})}});
-    return()=>{context.unregisterTool?.("list_servers");context.unregisterTool?.("set_server_state");context.unregisterTool?.("open_template_registry")};
-  },[servers]);
-  const title=selected?selected.name:navItems.find(item=>item.id===view)?.label??"Vue d’ensemble";
-  return <div className="app-shell">
-    <aside className="sidebar"><div className="brand"><BrandMark/><span>PinPanel</span><span className="version">0.1</span></div><nav className="main-nav" aria-label="Navigation principale"><p className="nav-label">Espace</p>{navItems.map(item=>{const Icon=item.icon,active=!selected&&view===item.id;return <button key={item.id} className={`nav-item ${active?"active":""}`} onClick={()=>{setView(item.id);setSelectedId(null)}}><Icon/><span>{item.label}</span>{item.id==="servers"&&<b>{servers.length}</b>}</button>})}<p className="nav-label section">Machine</p><button className="nav-item" onClick={()=>setToast("État de l’hôte actualisé")}><CircleGauge/><span>Système</span></button><button className="nav-item" onClick={()=>setToast("Paramètres ouverts en mode démo")}><Settings2/><span>Paramètres</span></button></nav><div className="host-card"><div className="host-head"><span className="host-icon"><Server/></span><span><b>pin-host-01</b><small>Debian 13 · Docker 28</small></span></div><div className="host-row"><span><i className="online-dot"/>Système stable</span><b>99.98%</b></div></div><button className="profile"><span>MK</span><span><b>Matt</b><small>Administrateur</small></span><MoreHorizontal/></button></aside>
-    <main className="main-area"><header className="topbar"><div className="breadcrumb"><span>PinPanel</span><ChevronRight/><strong>{title}</strong></div><div className="top-actions"><label className="search-box"><Search/><input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Rechercher…"/><kbd>⌘ K</kbd></label><button className="icon-button" aria-label="État système"><ShieldCheck/></button><Button className="primary-button" onClick={()=>setCreateOpen(true)}><Plus/>Nouveau serveur</Button></div></header><div className="content-wrap">{selected?<ServerDetail server={selected} logs={logs} commandText={commandText} setCommandText={setCommandText} sendCommand={sendCommand} actionServer={actionServer} fileName={fileName} setFileName={setFileName} fileContent={fileContent} setFileContent={setFileContent} onBack={()=>setSelectedId(null)} showToast={setToast}/>:view==="templates"?<TemplatesView onUse={id=>{setSelectedTemplate(id);setCreateOpen(true)}} onExport={exportTemplate} onImport={()=>importRef.current?.click()} onCreate={()=>setTemplateOpen(true)}/>:view==="backups"?<BackupsView showToast={setToast}/>:view==="activity"?<ActivityView/>:<Dashboard servers={filtered} online={online} query={query} onOpen={setSelectedId} onAction={actionServer} showAll={()=>setView("servers")}/>}</div></main>
-    <Dialog open={createOpen} onOpenChange={setCreateOpen}><DialogContent className="create-dialog"><DialogHeader><DialogTitle>Créer un serveur</DialogTitle><DialogDescription>Choisissez un template. PinPanel prépare l’image, les ports et les ressources automatiquement.</DialogDescription></DialogHeader><div className="dialog-field"><label>Nom du serveur</label><Input value={newName} onChange={e=>setNewName(e.target.value)} placeholder="Ex. Serveur communautaire"/></div><div className="dialog-field"><label>Template</label><div className="template-choice-grid">{templates.map(t=><button key={t.id} className={selectedTemplate===t.id?"selected":""} onClick={()=>setSelectedTemplate(t.id)}><span className="template-icon" style={{color:t.accent,borderColor:`${t.accent}55`}}>{t.icon}</span><span><b>{t.name}</b><small>{t.image}</small></span></button>)}</div></div><div className="provision-summary"><Zap/><span><b>Provisionnement automatisé</b><small>Volume persistant, réseau isolé, healthcheck et limites de ressources.</small></span></div><DialogFooter><Button variant="ghost" onClick={()=>setCreateOpen(false)}>Annuler</Button><Button className="primary-button" onClick={createServer}><PackagePlus/>Créer le serveur</Button></DialogFooter></DialogContent></Dialog>
-    <Dialog open={templateOpen} onOpenChange={setTemplateOpen}><DialogContent className="template-dialog"><DialogHeader><DialogTitle>Éditeur de template</DialogTitle><DialogDescription>Format JSON portable — aucune logique de serveur n’est codée dans le panel.</DialogDescription></DialogHeader><Textarea className="json-editor" value={templateJson} onChange={e=>setTemplateJson(e.target.value)} spellCheck={false}/><DialogFooter><Button variant="ghost" onClick={()=>setTemplateOpen(false)}>Annuler</Button><Button className="primary-button" onClick={()=>{try{JSON.parse(templateJson);setTemplateOpen(false);setToast("Template validé et enregistré")}catch{setToast("JSON invalide")}}}><Save/>Enregistrer</Button></DialogFooter></DialogContent></Dialog>
-    <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={e=>importTemplate(e.target.files?.[0])}/>{toast&&<div className="toast"><span>✓</span>{toast}</div>}
-  </div>
+  const connected = state.agent === "connected";
+  const servers = state.servers;
+  const selected = servers.find((server) => server.id === selectedId) ?? null;
+  const filtered = useMemo(
+    () => servers.filter((server) => `${server.name} ${server.template} ${server.runtime}`.toLowerCase().includes(query.trim().toLowerCase())),
+    [servers, query],
+  );
+
+  const runAction = useCallback(
+    async (id: number, action: ServerAction) => {
+      const server = servers.find((item) => item.id === id);
+      setBusyId(id);
+      try {
+        await api.action(id, action);
+        toast.success(`« ${server?.name ?? id} » : ${action}`);
+      } catch (error) {
+        toast.error(errorMessage(error, "Action impossible"));
+      } finally {
+        setBusyId(null);
+        await panel.refresh();
+      }
+    },
+    [servers],
+  );
+
+  const openServer = useCallback((id: number) => {
+    setSelectedId(id);
+    setView("servers");
+  }, []);
+
+  // Expose les opérations principales aux agents compatibles WebMCP (navigator.modelContext).
+  useEffect(() => {
+    type WebMcpTool = {
+      name: string;
+      description: string;
+      inputSchema: Record<string, unknown>;
+      execute: (input: Record<string, unknown>) => Promise<{ content: { type: string; text: string }[] }>;
+    };
+    type WebMcpContext = { registerTool: (tool: WebMcpTool) => void; unregisterTool?: (name: string) => void };
+    const context = (navigator as Navigator & { modelContext?: WebMcpContext }).modelContext;
+    if (!context) return;
+    const reply = (value: unknown) => Promise.resolve({ content: [{ type: "text", text: JSON.stringify(value) }] });
+    context.registerTool({
+      name: "list_servers",
+      description: "Liste les serveurs PinPanel et leur état réel.",
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => {
+        const payload = await api.servers().catch(() => ({ servers: [] }));
+        return reply(payload.servers.map(({ id, name, template, status, cpu, ram, port }) => ({ id, name, template, status, cpu, ram, port })));
+      },
+    });
+    context.registerTool({
+      name: "set_server_state",
+      description: "Démarre, arrête, redémarre ou force l’arrêt d’un serveur PinPanel.",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "number" }, action: { type: "string", enum: ["start", "stop", "restart", "kill"] } },
+        required: ["id", "action"],
+      },
+      execute: async (input) => {
+        try {
+          const result = await api.action(Number(input.id), String(input.action) as ServerAction);
+          await panel.refresh();
+          return reply({ ok: true, server: { id: result.server.id, status: result.server.status } });
+        } catch (error) {
+          return reply({ ok: false, error: errorMessage(error) });
+        }
+      },
+    });
+    context.registerTool({
+      name: "open_template_registry",
+      description: "Ouvre la bibliothèque de templates PinPanel.",
+      inputSchema: { type: "object", properties: {} },
+      execute: async () => {
+        setSelectedId(null);
+        setView("templates");
+        const payload = await api.templates().catch(() => ({ templates: [] }));
+        return reply({ ok: true, templates: payload.templates.map(({ id, name, image }) => ({ id, name, image })) });
+      },
+    });
+    return () => {
+      context.unregisterTool?.("list_servers");
+      context.unregisterTool?.("set_server_state");
+      context.unregisterTool?.("open_template_registry");
+    };
+  }, []);
+
+  const importTemplate = async (file?: File) => {
+    if (!file) return;
+    try {
+      const content = await file.text();
+      JSON.parse(content);
+      setTemplateDraft(content);
+      setTemplateOpen(true);
+    } catch {
+      toast.error("Ce fichier JSON n’est pas valide");
+    } finally {
+      if (importRef.current) importRef.current.value = "";
+    }
+  };
+
+  const editTemplate = (template: TemplateData) => {
+    setTemplateDraft(JSON.stringify(template, null, 2));
+    setTemplateOpen(true);
+  };
+
+  const title = selected ? selected.name : (NAV_ITEMS.find((item) => item.id === view)?.label ?? "Vue d’ensemble");
+
+  return (
+    <div className="app-shell">
+      <Sidebar
+        view={selected ? null : view}
+        onView={(next) => {
+          setView(next);
+          setSelectedId(null);
+        }}
+        serverCount={servers.length}
+        agent={state.agent}
+        info={state.info}
+        onRefresh={() => void panel.refresh({ aux: true })}
+        onSettings={() => setSettingsOpen(true)}
+      />
+
+      <main className="main-area">
+        <Topbar title={title} query={query} onQuery={setQuery} onCreate={() => setCreateOpen(true)} searchRef={searchRef} canCreate={connected} />
+        <div className="content-wrap">
+          <AgentBanner agent={state.agent} error={state.error} updatedAt={state.updatedAt} />
+          {selected ? (
+            <ServerDetail
+              server={selected}
+              template={state.templates.find((template) => template.id === selected.templateId) ?? null}
+              schedules={state.schedules}
+              disabled={!connected}
+              busy={busyId === selected.id}
+              onBack={() => setSelectedId(null)}
+              onAction={(id, action) => void runAction(id, action)}
+              onDeleted={() => {
+                setSelectedId(null);
+                void panel.refresh({ aux: true });
+              }}
+              onChanged={() => void panel.refresh({ aux: true })}
+            />
+          ) : view === "servers" ? (
+            <ServersView
+              servers={filtered}
+              query={query}
+              busyId={busyId}
+              onOpen={openServer}
+              onAction={(id, action) => void runAction(id, action)}
+              onCreate={() => setCreateOpen(true)}
+            />
+          ) : view === "templates" ? (
+            <TemplatesView
+              templates={state.templates}
+              disabled={!connected}
+              onUse={(id) => {
+                setPreselectedTemplate(id);
+                setCreateOpen(true);
+              }}
+              onEdit={editTemplate}
+              onImport={() => importRef.current?.click()}
+              onCreate={() => {
+                setTemplateDraft(null);
+                setTemplateOpen(true);
+              }}
+              onChanged={() => void panel.refreshAux()}
+            />
+          ) : view === "backups" ? (
+            <BackupsView backups={state.backups} servers={servers} disabled={!connected} onChanged={() => void panel.refreshAux()} />
+          ) : view === "activity" ? (
+            <ActivityView activity={state.activity} />
+          ) : (
+            <Dashboard
+              servers={filtered}
+              allServers={servers}
+              agent={state.agent}
+              info={state.info}
+              history={state.history}
+              query={query}
+              busyId={busyId}
+              onOpen={openServer}
+              onAction={(id, action) => void runAction(id, action)}
+              onNavigate={(next) => {
+                setView(next);
+                setSelectedId(null);
+              }}
+            />
+          )}
+          <SecurityHint info={state.info} />
+        </div>
+      </main>
+
+      <CreateServerDialog
+        open={createOpen}
+        onOpenChange={(open) => {
+          setCreateOpen(open);
+          if (!open) setPreselectedTemplate(null);
+        }}
+        templates={state.templates}
+        preselected={preselectedTemplate}
+        onCreated={(id) => {
+          void panel.refresh({ aux: true });
+          openServer(id);
+        }}
+      />
+      <TemplateEditorDialog open={templateOpen} onOpenChange={setTemplateOpen} initial={templateDraft} onSaved={() => void panel.refreshAux()} />
+      <SettingsDialog open={settingsOpen} onOpenChange={setSettingsOpen} onApplied={() => void panel.refresh({ aux: true })} />
+      <input ref={importRef} type="file" accept="application/json,.json" hidden onChange={(event) => void importTemplate(event.target.files?.[0])} />
+    </div>
+  );
 }
-
-function Dashboard({servers,online,query,onOpen,onAction,showAll}:{servers:ServerData[];online:number;query:string;onOpen:(id:number)=>void;onAction:(id:number,action:Action)=>void;showAll:()=>void}){return <div className="page-stack"><section className="page-heading"><div><p className="eyebrow">DIMANCHE 21 SEPTEMBRE</p><h1>Bonjour, Matt.</h1><p>Votre infrastructure tourne normalement. <span>{online} services sont en ligne.</span></p></div><div className="sync-state"><RefreshCw/><span><b>À jour</b><small>il y a 12 secondes</small></span></div></section><section className="metrics-grid"><MetricCard icon={Cpu} label="CPU global" value="32%" note="8 cœurs / 16 threads" progress={32} chart={[20,28,23,38,26,31,29,42,38,32]}/><MetricCard icon={MemoryStick} label="Mémoire" value="18.6 GB" note="sur 32 GB" progress={58} chart={[42,48,51,49,53,58,56,61,59,58]}/><MetricCard icon={HardDrive} label="Stockage" value="286 GB" note="sur 1 TB" progress={28} chart={[18,19,20,21,22,24,25,26,27,28]}/><MetricCard icon={Network} label="Réseau" value="42.8 Mb/s" note="↑ 8.4  ·  ↓ 34.4" progress={43} chart={[18,35,28,55,43,68,39,61,52,43]}/></section><section className="dashboard-grid"><div className="panel servers-panel"><div className="panel-head"><div><h2>Serveurs</h2><span>{servers.length} affichés</span></div><button onClick={showAll}>Tout voir <ChevronRight/></button></div>{servers.length?<div className="server-list">{servers.map(server=><ServerRow key={server.id} server={server} onOpen={()=>onOpen(server.id)} onAction={action=>onAction(server.id,action)}/>)}</div>:<div className="empty-state"><Search/><h3>Aucun serveur trouvé</h3><p>Aucun résultat pour “{query}”.</p></div>}</div><aside className="right-column"><div className="panel health-panel"><div className="panel-head"><div><h2>Santé de l’hôte</h2><span>Temps réel</span></div><span className="health-ok">Stable</span></div><div className="health-score"><div className="score-ring"><span>98</span><small>/ 100</small></div><div><b>Tous les systèmes sont opérationnels</b><p>Charge moyenne <strong>1.24</strong></p></div></div><div className="health-lines"><span><i/>Docker daemon <b>Opérationnel</b></span><span><i/>Agent PinPanel <b>Connecté</b></span><span><i/>Stockage <b>Bon</b></span></div></div><div className="panel quick-panel"><div className="panel-head"><div><h2>Actions rapides</h2><span>Automatisation</span></div></div><button><DatabaseBackup/><span><b>Backup global</b><small>Sauvegarder les volumes</small></span><ChevronRight/></button><button><CloudUpload/><span><b>Importer un template</b><small>Depuis un fichier JSON</small></span><ChevronRight/></button><button><TerminalSquare/><span><b>Terminal hôte</b><small>Session sécurisée</small></span><ChevronRight/></button></div></aside></section></div>}
-function MetricCard({icon:Icon,label,value,note,progress,chart}:{icon:typeof Cpu;label:string;value:string;note:string;progress:number;chart:number[]}){return <div className="metric-card"><div className="metric-top"><span className="metric-icon"><Icon/></span><span className="trend">+2.4%</span></div><div className="metric-value"><strong>{value}</strong><span>{note}</span></div><div className="metric-bottom"><div><b>{label}</b><Progress value={progress}/></div><MiniSparkline values={chart}/></div></div>}
-function ServerRow({server,onOpen,onAction}:{server:ServerData;onOpen:()=>void;onAction:(action:Action)=>void}){return <article className="server-row" onClick={onOpen}><span className="server-avatar" style={{color:server.accent,background:`${server.accent}12`,borderColor:`${server.accent}40`}}>{server.icon}</span><div className="server-main"><div><h3>{server.name}</h3><StatusBadge status={server.status}/></div><p>{server.template}<span>•</span>{server.version}<span>•</span>:{server.port}</p></div><div className="server-stat"><span>CPU</span><b>{server.cpu}%</b><Progress value={server.cpu}/></div><div className="server-stat"><span>RAM</span><b>{server.ramUsed}</b><Progress value={server.ram}/></div><div className="server-uptime"><span>Uptime</span><b>{server.uptime}</b></div><div className="row-actions" onClick={e=>e.stopPropagation()}>{server.status==="online"?<><button aria-label="Redémarrer" onClick={()=>onAction("restart")}><RotateCcw/></button><button aria-label="Arrêter" onClick={()=>onAction("stop")}><Square/></button></>:<button className="play" aria-label="Démarrer" onClick={()=>onAction("start")}><Play/></button>}<button aria-label="Plus"><MoreHorizontal/></button></div></article>}
-
-function ServerDetail({server,logs,commandText,setCommandText,sendCommand,actionServer,fileName,setFileName,fileContent,setFileContent,onBack,showToast}:{server:ServerData;logs:typeof initialLogs;commandText:string;setCommandText:(v:string)=>void;sendCommand:()=>void;actionServer:(id:number,a:Action)=>void;fileName:string;setFileName:(v:string)=>void;fileContent:string;setFileContent:(v:string)=>void;onBack:()=>void;showToast:(v:string)=>void}){return <div className="page-stack server-detail"><button className="back-link" onClick={onBack}>← Tous les serveurs</button><section className="detail-heading"><div className="detail-identity"><span className="server-avatar large" style={{color:server.accent,background:`${server.accent}12`,borderColor:`${server.accent}40`}}>{server.icon}</span><div><div><h1>{server.name}</h1><StatusBadge status={server.status}/></div><p>{server.runtime} · {server.version} · Port {server.port}</p></div></div><div className="detail-actions">{server.status==="online"?<><Button variant="outline" onClick={()=>actionServer(server.id,"restart")}><RotateCcw/>Redémarrer</Button><Button variant="outline" onClick={()=>actionServer(server.id,"stop")}><Square/>Arrêter</Button><Button variant="destructive" size="icon" aria-label="Forcer l’arrêt" onClick={()=>actionServer(server.id,"kill")}><Power/></Button></>:<Button className="primary-button" onClick={()=>actionServer(server.id,"start")}><Play/>Démarrer</Button>}</div></section><section className="detail-metrics"><div><span><Cpu/>CPU</span><b>{server.cpu}%</b><Progress value={server.cpu}/></div><div><span><MemoryStick/>Mémoire</span><b>{server.ramUsed} <small>/ {server.ramTotal}</small></b><Progress value={server.ram}/></div><div><span><HardDrive/>Disque</span><b>{server.disk}</b><Progress value={23}/></div><div><span><Clock3/>Uptime</span><b>{server.uptime}</b><small>Dernier démarrage</small></div></section><Tabs defaultValue="console" className="detail-tabs"><TabsList variant="line"><TabsTrigger value="console"><TerminalSquare/>Console</TabsTrigger><TabsTrigger value="files"><Folder/>Fichiers</TabsTrigger><TabsTrigger value="network"><Network/>Réseau</TabsTrigger><TabsTrigger value="variables"><Code2/>Variables</TabsTrigger><TabsTrigger value="automation"><Clock3/>Automatisation</TabsTrigger></TabsList><TabsContent value="console"><div className="terminal"><div className="terminal-head"><span><i className="online-dot"/>Flux en direct</span><button onClick={()=>showToast("Console effacée localement")}><Trash2/>Effacer</button></div><div className="terminal-body">{logs.map((log,index)=><div key={`${log.time}-${index}`} className={log.type}><time>{log.time}</time><code>{log.message}</code></div>)}</div><form className="terminal-input" onSubmit={e=>{e.preventDefault();sendCommand()}}><span>&gt;</span><input value={commandText} onChange={e=>setCommandText(e.target.value)} placeholder="Entrer une commande…" disabled={server.status!=="online"}/><kbd>Entrée</kbd></form></div></TabsContent><TabsContent value="files"><div className="file-manager"><aside><div className="file-tools"><button onClick={()=>showToast("Upload prêt")}><Upload/>Upload</button><button onClick={()=>showToast("Nouveau fichier créé")}><Plus/></button></div>{["server.properties","eula.txt","paper-global.yml","ops.json","whitelist.json"].map(file=><button className={fileName===file?"active":""} key={file} onClick={()=>{setFileName(file);setFileContent(`# ${file}\n\n# Fichier géré par PinPanel\nenabled=true`)}}><FileCode2/>{file}</button>)}</aside><div className="file-editor"><div><span>{fileName}</span><button onClick={()=>showToast(`${fileName} enregistré`)}><Save/>Enregistrer</button></div><textarea value={fileContent} onChange={e=>setFileContent(e.target.value)} spellCheck={false}/></div></div></TabsContent><TabsContent value="network"><SettingsGrid items={[["Port public",String(server.port)],["Protocole","TCP"],["IP interne","172.18.0.4"],["Hostname",`pp-${server.id}`]]} action="Ajouter un port" showToast={showToast}/></TabsContent><TabsContent value="variables"><SettingsGrid items={[["TZ","Europe/Zurich"],["MEMORY_LIMIT",server.ramTotal],["PANEL_MANAGED","true"],["AUTO_UPDATE","false"]]} action="Ajouter une variable" showToast={showToast}/></TabsContent><TabsContent value="automation"><SettingsGrid items={[["Backup quotidien","03:30 · Actif"],["Redémarrage hebdomadaire","Dimanche · 05:00"],["Rétention","7 backups"],["Dernier backup","Aujourd’hui · 03:31"]]} action="Nouvelle tâche" showToast={showToast}/></TabsContent></Tabs></div>}
-function SettingsGrid({items,action,showToast}:{items:string[][];action:string;showToast:(v:string)=>void}){return <div className="settings-panel"><div className="panel-head"><div><h2>Configuration</h2><span>Les changements sont appliqués au prochain redémarrage.</span></div><Button size="sm" variant="outline" onClick={()=>showToast(`${action} ajouté`)}><Plus/>{action}</Button></div><div className="settings-grid">{items.map(([label,value])=><div key={label}><span>{label}</span><b>{value}</b><button onClick={()=>showToast(`${label} copié`)}>Copier</button></div>)}</div></div>}
-function TemplatesView({onUse,onExport,onImport,onCreate}:{onUse:(id:string)=>void;onExport:(t:TemplateData)=>void;onImport:()=>void;onCreate:()=>void}){return <div className="page-stack"><section className="page-heading"><div><p className="eyebrow">REGISTRY LOCAL</p><h1>Templates</h1><p>Des définitions JSON portables pour provisionner n’importe quel service.</p></div><div className="heading-actions"><Button variant="outline" onClick={onImport}><Import/>Importer</Button><Button className="primary-button" onClick={onCreate}><Plus/>Créer un template</Button></div></section><div className="template-callout"><div><FileJson/><span><b>Aucun type de serveur codé en dur</b><p>Le moteur interprète l’image, l’installation, les commandes, ports, fichiers et limites depuis le template.</p></span></div><code>pinpanel.template/v1</code></div><section className="template-grid">{templates.map(t=><article className="template-card" key={t.id}><div className="template-card-top"><span className="template-icon large" style={{color:t.accent,borderColor:`${t.accent}55`,background:`${t.accent}10`}}>{t.icon}</span><button><MoreHorizontal/></button></div><h2>{t.name}</h2><p>{t.description}</p><dl><div><dt>Image</dt><dd>{t.image}</dd></div><div><dt>Version</dt><dd>{t.version}</dd></div><div><dt>Ports</dt><dd>{t.ports}</dd></div></dl><div className="template-actions"><Button variant="outline" size="sm" onClick={()=>onExport(t)}><Download/>Exporter</Button><Button size="sm" className="primary-button" onClick={()=>onUse(t.id)}>Utiliser <ChevronRight/></Button></div></article>)}</section></div>}
-function BackupsView({showToast}:{showToast:(v:string)=>void}){const backups=[["Survie — Saison 4","Aujourd’hui, 03:31","4.8 GB","Automatique"],["API production","Aujourd’hui, 03:34","628 MB","Automatique"],["Survie — Saison 4","Hier, 03:30","4.7 GB","Automatique"],["Worker ML","18 sept., 18:42","2.1 GB","Manuel"]];return <div className="page-stack"><section className="page-heading"><div><p className="eyebrow">VOLUMES PERSISTANTS</p><h1>Backups</h1><p>Copies compressées, chiffrées et restaurables de vos services.</p></div><Button className="primary-button" onClick={()=>showToast("Backup global démarré")}><Archive/>Créer un backup</Button></section><div className="backup-summary"><div><DatabaseBackup/><span><b>12.4 GB</b><small>Stockage utilisé</small></span></div><div><Clock3/><span><b>Prochain à 03:30</b><small>Backup quotidien</small></span></div><div><ShieldCheck/><span><b>28 points</b><small>Rétention totale</small></span></div></div><div className="panel backup-panel"><div className="backup-table"><div className="backup-row header"><span>Serveur</span><span>Date</span><span>Taille</span><span>Type</span><span/></div>{backups.map((b,i)=><div className="backup-row" key={i}><span><Archive/>{b[0]}</span><span>{b[1]}</span><span>{b[2]}</span><span><em>{b[3]}</em></span><span><Button size="sm" variant="outline" onClick={()=>showToast("Restauration préparée")}>Restaurer</Button><button aria-label="Télécharger" onClick={()=>showToast("Téléchargement démarré")}><Download/></button></span></div>)}</div></div></div>}
-function ActivityView(){const events=[["10:48","Noa","a exécuté /save-all sur","Survie — Saison 4"],["10:31","Système","a terminé un backup de","API production"],["09:54","Matt","a redémarré","Status page"],["Hier","Système","a mis à jour l’image de","Worker ML"],["Hier","Matt","a modifié les variables de","API production"]];return <div className="page-stack"><section className="page-heading"><div><p className="eyebrow">JOURNAL D’AUDIT</p><h1>Activité</h1><p>Historique des opérations effectuées sur l’infrastructure.</p></div></section><div className="panel activity-panel">{events.map((e,i)=><div className="activity-row" key={i}><time>{e[0]}</time><span className="activity-avatar">{e[1].slice(0,1)}</span><p><b>{e[1]}</b> {e[2]} <strong>{e[3]}</strong></p><span className="activity-kind">{i%2?"Système":"Serveur"}</span></div>)}</div></div>}

@@ -44,3 +44,7 @@ next-env.d.ts
 /.codex/
 /outputs/
 /work/
+/data/
+
+# TypeScript incremental build info
+*.tsbuildinfo

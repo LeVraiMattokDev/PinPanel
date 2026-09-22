@@ -1,1 +1,7 @@
-{"$schema":"./schema.json","id":"minecraft","name":"Minecraft Java","description":"Serveur Paper optimisé, EULA et propriétés préconfigurées.","image":"eclipse-temurin:21-jre","version":"1.21.4","ports":"25565/tcp","icon":"M","accent":"#85d56c","install":["bash templates/scripts/minecraft-install.sh"],"start":["java","-Xms{{MEMORY_MIN}}","-Xmx{{MEMORY_MAX}}","-jar","paper.jar","--nogui"],"environment":{"MEMORY_MIN":"1G","MEMORY_MAX":"4G","EULA":"true"},"files":["server.properties","eula.txt","ops.json","whitelist.json"],"resources":{"cpu":2,"memory":"4G","disk":"20G"},"healthcheck":{"type":"tcp","port":25565,"interval":15},"update":{"strategy":"reinstall","preserve":["world","server.properties","plugins"]}}
+{
+  "$schema":"./schema.json","id":"minecraft","name":"Minecraft Java","description":"Serveur Paper prêt à lancer avec EULA, RCON et volume persistant.","image":"itzg/minecraft-server:java21","version":"latest","ports":"25565/tcp","icon":"M","accent":"#85d56c",
+  "container":{"mountPath":"/data","workdir":"/data","ports":[{"container":25565,"host":25565,"protocol":"tcp"}]},
+  "start":[],"environment":{"EULA":"TRUE","TYPE":"PAPER","VERSION":"LATEST","MEMORY":"4G","ENABLE_RCON":"true","RCON_PASSWORD":"pinpanel-local"},
+  "files":["server.properties","eula.txt","ops.json","whitelist.json"],"resources":{"cpu":2,"memory":"4G","disk":"20G"},
+  "console":{"command":["rcon-cli","--password","pinpanel-local","{{COMMAND}}"]},"healthcheck":{"type":"tcp","port":25565,"interval":15},"update":{"strategy":"recreate","preserve":["world","server.properties","plugins"]}
+}
